@@ -9,7 +9,7 @@
 // no registry duplicated per identity. Every function here reports failure in
 // its return value instead of throwing, so the menu can always carry on.
 
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import { createHash } from 'crypto';
 import {
   existsSync,
@@ -48,6 +48,22 @@ function git(args, cwd) {
   if (res.error) return { ok: false, out: res.error.message };
   return { ok: res.status === 0, out: (res.stdout + res.stderr).trim() };
 }
+
+// The same for the slow commands (clone, pull, claude plugin uninstall):
+// run without blocking, so the spinner shown meanwhile can actually animate.
+// spawnSync would freeze the event loop and the spinner would never draw.
+function run(command, args, { cwd, env } = {}) {
+  return new Promise(done => {
+    let out = '';
+    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdout.on('data', chunk => (out += chunk));
+    child.stderr.on('data', chunk => (out += chunk));
+    child.on('error', err => done({ ok: false, out: err.message }));
+    child.on('close', code => done({ ok: code === 0, out: out.trim() }));
+  });
+}
+
+const gitAsync = (args, cwd) => run('git', args, { cwd, env: GIT_ENV });
 
 // The clone in REPOS_DIR an entry points into, or null for anything else (a
 // plain directory, or a link you made yourself towards somewhere else).
@@ -191,7 +207,7 @@ function repoSlug(url) {
  * origin is the repo asked for; otherwise the new clone gets a short hash of
  * the URL as a suffix. Existing clones keep their names.
  */
-export function cloneRepo(url) {
+export async function cloneRepo(url) {
   const slug = repoSlug(url);
   const key = repoKey(url);
   const candidates = [
@@ -209,7 +225,7 @@ export function cloneRepo(url) {
   }
   if (!dir) return { error: `${candidates[1]} already holds a different repository` };
   mkdirSync(REPOS_DIR, { recursive: true });
-  const { ok, out } = git(['clone', '--quiet', url, dir]);
+  const { ok, out } = await gitAsync(['clone', '--quiet', url, dir]);
   if (!ok) {
     rmSync(dir, { recursive: true, force: true });
     return { error: out };
@@ -273,12 +289,12 @@ export function linkPlugin(path) {
 
 /**
  * Pull the latest commits into a shared plugin's clone.
- * Returns { changed } or { error }.
+ * Resolves to { changed } or { error }.
  */
-export function updatePlugin(plugin) {
+export async function updatePlugin(plugin) {
   if (!plugin.repo) return { error: 'notManaged' };
   const before = git(['rev-parse', 'HEAD'], plugin.repo).out;
-  const { ok, out } = git(['pull', '--ff-only', '--quiet'], plugin.repo);
+  const { ok, out } = await gitAsync(['pull', '--ff-only', '--quiet'], plugin.repo);
   if (!ok) return { error: out };
   return { changed: git(['rev-parse', 'HEAD'], plugin.repo).out !== before };
 }
@@ -309,13 +325,8 @@ export function dropUnusedRepo(dir) {
 
 /**
  * Uninstall a plugin from one account's own config dir, so that account uses
- * the shared copy instead. Returns { ok, out }.
+ * the shared copy instead. Resolves to { ok, out }.
  */
 export function uninstallFromAccount(configDir, id) {
-  const res = spawnSync('claude', ['plugin', 'uninstall', id], {
-    env: claudeEnv(configDir),
-    encoding: 'utf8',
-  });
-  if (res.error) return { ok: false, out: res.error.message };
-  return { ok: res.status === 0, out: (res.stdout + res.stderr).trim() };
+  return run('claude', ['plugin', 'uninstall', id], { env: claudeEnv(configDir) });
 }
