@@ -38,8 +38,13 @@ function manifest(pluginDir) {
   return readJson(join(pluginDir, '.claude-plugin', 'plugin.json'));
 }
 
+// git runs behind a spinner with its output captured, so a credential prompt
+// would be invisible and Billy would look frozen. A wrong URL on GitHub asks
+// for credentials rather than saying "not found": make git fail instead.
+const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+
 function git(args, cwd) {
-  const res = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const res = spawnSync('git', args, { cwd, encoding: 'utf8', env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] });
   if (res.error) return { ok: false, out: res.error.message };
   return { ok: res.status === 0, out: (res.stdout + res.stderr).trim() };
 }
@@ -137,10 +142,17 @@ export function marketplaceUrl(configDir, marketplace) {
   return sourceUrl(known?.[marketplace]?.source);
 }
 
-/** `owner/repo` means GitHub; anything else is taken as a git URL as is. */
+/**
+ * `owner/repo` means GitHub. A GitHub page URL copied from the browser
+ * (…/owner/repo/tree/main, …/blob/…, a trailing slash) is cut back to the
+ * repository. Anything else is taken as a git URL as is.
+ */
 export function normalizeRepoInput(input) {
   const value = input.trim();
-  return /^[\w.-]+\/[\w.-]+$/.test(value) ? `https://github.com/${value}.git` : value;
+  if (/^[\w.-]+\/[\w.-]+$/.test(value)) return `https://github.com/${value.replace(/\.git$/, '')}.git`;
+  const page = value.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:[/?#].*)?$/i);
+  if (page) return `https://github.com/${page[1]}/${page[2]}.git`;
+  return value;
 }
 
 // A repo's identity for comparing URLs: host/owner/repo, with the scheme, the

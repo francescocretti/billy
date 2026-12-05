@@ -4,6 +4,10 @@ All notable changes to Billy are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- Adding a shared plugin from a GitHub page URL copied from the browser, such as `https://github.com/owner/repo/tree/main`, no longer hangs. GitHub answered that URL with a login request, and git waited for a username behind the spinner, where nobody could see it. Billy now cuts such a URL back to the repository, and git is never allowed to ask for credentials: a wrong URL fails at once with "repository not found".
+
 ## [1.1.0] - 2026-11-13
 
 ### Added
