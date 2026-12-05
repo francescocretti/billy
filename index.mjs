@@ -345,12 +345,16 @@ function showInfo(accounts) {
 
 // Run `work` behind a spinner: cloning and pulling take long enough that a
 // silent pause reads as a hang.
-function withSpinner(message, work) {
+// `work` must return a promise: the spinner only animates while the event
+// loop is free.
+async function withSpinner(message, work) {
   const s = spinner();
   s.start(message);
-  const result = work();
-  s.stop(message);
-  return result;
+  try {
+    return await work();
+  } finally {
+    s.stop(message);
+  }
 }
 
 // Once a plugin is shared, an account that also installed it on its own would
@@ -370,7 +374,7 @@ async function offerAccountCleanup(accounts, name) {
     });
     if (isCancel(answer) || !answer) continue;
 
-    const { ok, out } = withSpinner(t('plugins.uninstalling', { account: account.name }), () =>
+    const { ok, out } = await withSpinner(t('plugins.uninstalling', { account: account.name }), () =>
       uninstallFromAccount(account.configDir, own.id),
     );
     if (ok) log.success(t('plugins.uninstalled', { account: account.name, plugin: name }));
@@ -381,7 +385,7 @@ async function offerAccountCleanup(accounts, name) {
 // Clone a repo and share one of its plugins. `wanted` picks the plugin by name
 // (adding from an account); without it, a repo offering several plugins asks.
 async function sharePluginFromRepo(accounts, url, wanted) {
-  const cloned = withSpinner(t('plugins.cloning', { url }), () => cloneRepo(url));
+  const cloned = await withSpinner(t('plugins.cloning', { url }), () => cloneRepo(url));
   if (cloned.error) {
     log.error(t('plugins.cloneError', { message: cloned.error }));
     return;
@@ -493,7 +497,7 @@ async function sharedPluginActions(plugin) {
   if (isCancel(action) || action === 'back') return;
 
   if (action === 'update') {
-    const res = withSpinner(t('plugins.updating', { plugin: plugin.name }), () => updatePlugin(plugin));
+    const res = await withSpinner(t('plugins.updating', { plugin: plugin.name }), () => updatePlugin(plugin));
     if (res.error) log.error(t('plugins.updateError', { message: res.error }));
     else log.success(t(res.changed ? 'plugins.updated' : 'plugins.upToDate', { plugin: plugin.name }));
     return;
