@@ -4,6 +4,8 @@ All notable changes to Billy are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-06
+
 ### Fixed
 
 - Adding a shared plugin from a GitHub page URL copied from the browser, such as `https://github.com/owner/repo/tree/main`, no longer hangs. GitHub answered that URL with a login request, and git waited for a username behind the spinner, where nobody could see it. Billy now cuts such a URL back to the repository, and git is never allowed to ask for credentials: a wrong URL fails at once with "repository not found".
@@ -86,7 +88,8 @@ All notable changes to Billy are documented here. The format follows [Keep a Cha
 - Pick a Claude Code account at launch, or add a new one.
 - Each account runs with its own config dir (`~/.claude-<name>`) through `CLAUDE_CONFIG_DIR`, keeping credentials and settings isolated.
 
-[Unreleased]: https://github.com/francescocretti/billy/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/francescocretti/billy/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/francescocretti/billy/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/francescocretti/billy/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/francescocretti/billy/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/francescocretti/billy/compare/v1.0.0...v1.0.1
