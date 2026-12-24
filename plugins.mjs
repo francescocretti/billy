@@ -53,10 +53,10 @@ function git(args, cwd) {
 // run without blocking, so the spinner shown meanwhile can actually animate.
 // spawnSync would freeze the event loop and the spinner would never draw.
 // `onOutput`, if given, receives each chunk of stderr as it arrives.
-function run(command, args, { cwd, env, onOutput } = {}) {
+function run(command, args, { cwd, env, detached, onOutput } = {}) {
   return new Promise(done => {
     let out = '';
-    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { cwd, env, detached, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', chunk => (out += chunk));
     child.stderr.on('data', chunk => {
       out += chunk;
@@ -311,21 +311,36 @@ export function linkPlugin(path) {
   return { name };
 }
 
+function revision(repo, ref) {
+  return git(['rev-parse', ref], repo).out;
+}
+
+// Whether HEAD is a commit downloaded without its parents, as in the clones
+// Billy makes. A commit made by hand on top of it is not, and a full clone has
+// no such commits at all. Comparing HEAD with upstream wouldn't do: they also
+// differ when an update was cut short right after its download.
+function atShallowCommit(repo, head) {
+  try {
+    return readFileSync(join(repo, '.git', 'shallow'), 'utf8').split('\n').includes(head);
+  } catch {
+    return false;
+  }
+}
+
 // Move a shallow clone to the latest commit, keeping it shallow. A plain pull
 // would download the history behind any branch merged since that forked before
 // our only commit. The new commit comes without its parents, so git can't
 // fast-forward to it: reset instead, with --keep, which stops rather than
 // overwrite a file changed by hand.
-async function updateShallow(repo, before, upstream, onProgress) {
+async function updateShallow(repo, upstream, onProgress) {
   const fetched = await gitDownload(['fetch', '--depth', '1', '--no-tags', '--progress'], repo, onProgress);
   if (!fetched.ok) return fetched;
   // Unlike pull, reset trusts the index: a file whose timestamp alone changed
   // (a copied ~/.billy, say) would count as edited by hand.
   git(['update-index', '-q', '--refresh'], repo);
-  const moved = git(['reset', '--keep', '--quiet', upstream], repo);
-  // Leave HEAD and upstream equal, or the next update would see local commits.
-  if (!moved.ok) git(['update-ref', upstream, before], repo);
-  return moved;
+  // Detached, so that closing Billy or its terminal doesn't stop git halfway
+  // through the files: the next update would take them for edits made by hand.
+  return run('git', ['reset', '--keep', '--quiet', upstream], { cwd: repo, env: GIT_ENV, detached: true });
 }
 
 /**
@@ -336,16 +351,14 @@ async function updateShallow(repo, before, upstream, onProgress) {
  */
 export async function updatePlugin(plugin, onProgress) {
   if (!plugin.repo) return { error: 'notManaged' };
-  const before = git(['rev-parse', 'HEAD'], plugin.repo).out;
-  const shallow = git(['rev-parse', '--is-shallow-repository'], plugin.repo).out === 'true';
+  const before = revision(plugin.repo, 'HEAD');
   const upstream = git(['rev-parse', '--symbolic-full-name', '@{upstream}'], plugin.repo);
-  const untouched = upstream.ok && git(['rev-parse', upstream.out], plugin.repo).out === before;
   const { ok, out } =
-    shallow && untouched
-      ? await updateShallow(plugin.repo, before, upstream.out, onProgress)
+    upstream.ok && atShallowCommit(plugin.repo, before)
+      ? await updateShallow(plugin.repo, upstream.out, onProgress)
       : await gitDownload(['pull', '--ff-only', '--progress'], plugin.repo, onProgress);
   if (!ok) return { error: out };
-  return { changed: git(['rev-parse', 'HEAD'], plugin.repo).out !== before };
+  return { changed: revision(plugin.repo, 'HEAD') !== before };
 }
 
 /**
