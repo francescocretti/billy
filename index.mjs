@@ -343,6 +343,16 @@ function showInfo(accounts) {
   note(alignedRows(rows), t('settings.info'));
 }
 
+// Shorten `message` so that, with `suffix`, the spinner's line stays on one row
+// of the terminal. The spinner clears only the row it is on, so a line that
+// wraps would leave another one behind at every frame.
+function fitRow(message, suffix = '') {
+  const around = 6; // the spinner's symbol and two spaces, then up to three dots
+  const room = (process.stdout.columns || Infinity) - around - suffix.length;
+  if (message.length <= room) return message + suffix;
+  return `${message.slice(0, Math.max(0, room - 1))}…${suffix}`;
+}
+
 // Run `work` behind a spinner: cloning and pulling take long enough that a
 // silent pause reads as a hang.
 // `work` must return a promise: the spinner only animates while the event
@@ -350,9 +360,9 @@ function showInfo(accounts) {
 // shown next to the message.
 async function withSpinner(message, work) {
   const s = spinner();
-  s.start(message);
+  s.start(fitRow(message));
   try {
-    return await work(({ percent, size }) => s.message(`${message} (${percent}%, ${size})`));
+    return await work(({ percent, size }) => s.message(fitRow(message, ` (${percent}%, ${size})`)));
   } finally {
     s.stop(message);
   }
