@@ -81,7 +81,8 @@ async function gitDownload(args, cwd, onProgress) {
     const last = [...chunk.matchAll(DOWNLOAD)].at(-1);
     if (last) onProgress?.({ percent: last[1], size: last[2] });
   };
-  const { ok, out } = await run('git', args, { cwd, env: GIT_ENV, onOutput });
+  // What git says is read here and by the callers: keep it in English.
+  const { ok, out } = await run('git', args, { cwd, env: { ...GIT_ENV, LC_ALL: 'C' }, onOutput });
   const lines = out.split(/[\r\n]+/).filter(line => !PROGRESS.test(line) && !/^Cloning into /.test(line));
   return { ok, out: lines.join('\n').trim() };
 }
@@ -229,7 +230,8 @@ function repoSlug(url) {
  * the URL as a suffix. Existing clones keep their names.
  *
  * The clone is shallow: a plugin only needs its latest files, and a repo's
- * history can weigh far more than those.
+ * history can weigh far more than those. A server that can't do that gets a
+ * full clone, which updatePlugin then pulls.
  */
 export async function cloneRepo(url, onProgress) {
   const slug = repoSlug(url);
@@ -249,7 +251,14 @@ export async function cloneRepo(url, onProgress) {
   }
   if (!dir) return { error: `${candidates[1]} already holds a different repository` };
   mkdirSync(REPOS_DIR, { recursive: true });
-  const { ok, out } = await gitDownload(['clone', '--depth', '1', '--progress', url, dir], undefined, onProgress);
+  const clone = (...options) =>
+    gitDownload(['clone', ...options, '--progress', url, dir], undefined, onProgress);
+  let { ok, out } = await clone('--depth', '1');
+  // A plain web server only hands out files, and can't cut the history.
+  if (!ok && /does not support shallow/.test(out)) {
+    rmSync(dir, { recursive: true, force: true });
+    ({ ok, out } = await clone());
+  }
   if (!ok) {
     rmSync(dir, { recursive: true, force: true });
     return { error: out };
