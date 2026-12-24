@@ -343,15 +343,26 @@ function showInfo(accounts) {
   note(alignedRows(rows), t('settings.info'));
 }
 
+// Shorten `message` so that, with `suffix`, the spinner's line stays on one row
+// of the terminal. The spinner clears only the row it is on, so a line that
+// wraps would leave another one behind at every frame.
+function fitRow(message, suffix = '') {
+  const around = 6; // the spinner's symbol and two spaces, then up to three dots
+  const room = (process.stdout.columns || Infinity) - around - suffix.length;
+  if (message.length <= room) return message + suffix;
+  return `${message.slice(0, Math.max(0, room - 1))}…${suffix}`;
+}
+
 // Run `work` behind a spinner: cloning and pulling take long enough that a
 // silent pause reads as a hang.
 // `work` must return a promise: the spinner only animates while the event
-// loop is free.
+// loop is free. It receives a function to report a download's progress with,
+// shown next to the message.
 async function withSpinner(message, work) {
   const s = spinner();
-  s.start(message);
+  s.start(fitRow(message));
   try {
-    return await work();
+    return await work(({ percent, size }) => s.message(fitRow(message, ` (${percent}%, ${size})`)));
   } finally {
     s.stop(message);
   }
@@ -385,7 +396,9 @@ async function offerAccountCleanup(accounts, name) {
 // Clone a repo and share one of its plugins. `wanted` picks the plugin by name
 // (adding from an account); without it, a repo offering several plugins asks.
 async function sharePluginFromRepo(accounts, url, wanted) {
-  const cloned = await withSpinner(t('plugins.cloning', { url }), () => cloneRepo(url));
+  const cloned = await withSpinner(t('plugins.cloning', { url }), onProgress =>
+    cloneRepo(url, onProgress),
+  );
   if (cloned.error) {
     log.error(t('plugins.cloneError', { message: cloned.error }));
     return;
@@ -497,7 +510,9 @@ async function sharedPluginActions(plugin) {
   if (isCancel(action) || action === 'back') return;
 
   if (action === 'update') {
-    const res = await withSpinner(t('plugins.updating', { plugin: plugin.name }), () => updatePlugin(plugin));
+    const res = await withSpinner(t('plugins.updating', { plugin: plugin.name }), onProgress =>
+      updatePlugin(plugin, onProgress),
+    );
     if (res.error) log.error(t('plugins.updateError', { message: res.error }));
     else log.success(t(res.changed ? 'plugins.updated' : 'plugins.upToDate', { plugin: plugin.name }));
     return;

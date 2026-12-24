@@ -192,9 +192,9 @@ Billy fixes this with shared plugins it manages itself. Go to **⚙ Settings →
 - **From one of your accounts** — lists the plugins your accounts installed on their own. Billy looks up the marketplace the plugin came from and clones *that* repository; it never links into an account's config dir, so uninstalling the plugin there can't take it away from the others.
 - **From a git repository** — `owner/repo` for GitHub, or any git URL. If the repository is a marketplace offering several plugins, Billy asks which one.
 
-The clone goes in `~/.billy/repos/`, and a link to the plugin's folder in `~/.billy/plugins/`. If some account also has the plugin installed on its own, Billy offers to uninstall it there (`claude plugin uninstall`, user scope only), so every account runs the same copy.
+The clone goes in `~/.billy/repos/`, without the repository's history (only the latest version is downloaded), and a link to the plugin's folder in `~/.billy/plugins/`. If some account also has the plugin installed on its own, Billy offers to uninstall it there (`claude plugin uninstall`, user scope only), so every account runs the same copy.
 
-**Opening a plugin** offers **Update** (`git pull` in its clone — nothing updates on its own) and **Remove** (drops the link, and the clone once nothing else points into it).
+**Opening a plugin** offers **Update** (fetches the latest version into its clone — nothing updates on its own) and **Remove** (drops the link, and the clone once nothing else points into it).
 
 At launch, every entry in `~/.billy/plugins/` with a `.claude-plugin/plugin.json` is loaded with Claude Code's `--plugin-dir` flag, for **every** account (unlike the resources above, this isn't gated on `sharedResources` — `--plugin-dir` is session-only and writes no state anywhere).
 
