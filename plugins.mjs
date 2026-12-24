@@ -319,6 +319,9 @@ export function linkPlugin(path) {
 async function updateShallow(repo, before, upstream, onProgress) {
   const fetched = await gitDownload(['fetch', '--depth', '1', '--no-tags', '--progress'], repo, onProgress);
   if (!fetched.ok) return fetched;
+  // Unlike pull, reset trusts the index: a file whose timestamp alone changed
+  // (a copied ~/.billy, say) would count as edited by hand.
+  git(['update-index', '-q', '--refresh'], repo);
   const moved = git(['reset', '--keep', '--quiet', upstream], repo);
   // Leave HEAD and upstream equal, or the next update would see local commits.
   if (!moved.ok) git(['update-ref', upstream, before], repo);
