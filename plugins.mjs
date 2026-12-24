@@ -206,6 +206,9 @@ function repoSlug(url) {
  * same owner/repo on another host, say — so a folder is reused only when its
  * origin is the repo asked for; otherwise the new clone gets a short hash of
  * the URL as a suffix. Existing clones keep their names.
+ *
+ * The clone is shallow: a plugin only needs its latest files, and a repo's
+ * history can weigh far more than those.
  */
 export async function cloneRepo(url) {
   const slug = repoSlug(url);
@@ -225,7 +228,7 @@ export async function cloneRepo(url) {
   }
   if (!dir) return { error: `${candidates[1]} already holds a different repository` };
   mkdirSync(REPOS_DIR, { recursive: true });
-  const { ok, out } = await gitAsync(['clone', '--quiet', url, dir]);
+  const { ok, out } = await gitAsync(['clone', '--depth', '1', '--quiet', url, dir]);
   if (!ok) {
     rmSync(dir, { recursive: true, force: true });
     return { error: out };
@@ -287,14 +290,36 @@ export function linkPlugin(path) {
   return { name };
 }
 
+// Move a shallow clone to the latest commit, keeping it shallow. A plain pull
+// would download the history behind any branch merged since that forked before
+// our only commit. The new commit comes without its parents, so git can't
+// fast-forward to it: reset instead, with --keep, which stops rather than
+// overwrite a file changed by hand.
+async function updateShallow(repo, before, upstream) {
+  const fetched = await gitAsync(['fetch', '--depth', '1', '--no-tags', '--quiet'], repo);
+  if (!fetched.ok) return fetched;
+  const moved = git(['reset', '--keep', '--quiet', upstream], repo);
+  // Leave HEAD and upstream equal, or the next update would see local commits.
+  if (!moved.ok) git(['update-ref', upstream, before], repo);
+  return moved;
+}
+
 /**
- * Pull the latest commits into a shared plugin's clone.
+ * Bring a shared plugin's clone to the latest commit. Clones with their full
+ * history (made before Billy cloned shallow) and those holding local commits
+ * are pulled, which refuses to lose anything.
  * Resolves to { changed } or { error }.
  */
 export async function updatePlugin(plugin) {
   if (!plugin.repo) return { error: 'notManaged' };
   const before = git(['rev-parse', 'HEAD'], plugin.repo).out;
-  const { ok, out } = await gitAsync(['pull', '--ff-only', '--quiet'], plugin.repo);
+  const shallow = git(['rev-parse', '--is-shallow-repository'], plugin.repo).out === 'true';
+  const upstream = git(['rev-parse', '--symbolic-full-name', '@{upstream}'], plugin.repo);
+  const untouched = upstream.ok && git(['rev-parse', upstream.out], plugin.repo).out === before;
+  const { ok, out } =
+    shallow && untouched
+      ? await updateShallow(plugin.repo, before, upstream.out)
+      : await gitAsync(['pull', '--ff-only', '--quiet'], plugin.repo);
   if (!ok) return { error: out };
   return { changed: git(['rev-parse', 'HEAD'], plugin.repo).out !== before };
 }

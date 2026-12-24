@@ -4,6 +4,10 @@ All notable changes to Billy are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- Shared plugins are cloned without their history, and updating one downloads only the latest version. A plugin's repository can hold far more history than files: one of about 1 GB took over five minutes to add. Plugins you already share keep their full clone and update as before.
+
 ## [1.1.1] - 2026-12-06
 
 ### Fixed
