@@ -52,18 +52,39 @@ function git(args, cwd) {
 // The same for the slow commands (clone, pull, claude plugin uninstall):
 // run without blocking, so the spinner shown meanwhile can actually animate.
 // spawnSync would freeze the event loop and the spinner would never draw.
-function run(command, args, { cwd, env } = {}) {
+// `onOutput`, if given, receives each chunk of stderr as it arrives.
+function run(command, args, { cwd, env, onOutput } = {}) {
   return new Promise(done => {
     let out = '';
     const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', chunk => (out += chunk));
-    child.stderr.on('data', chunk => (out += chunk));
+    child.stderr.on('data', chunk => {
+      out += chunk;
+      onOutput?.(String(chunk));
+    });
     child.on('error', err => done({ ok: false, out: err.message }));
     child.on('close', code => done({ ok: code === 0, out: out.trim() }));
   });
 }
 
-const gitAsync = (args, cwd) => run('git', args, { cwd, env: GIT_ENV });
+// A line of git's --progress output, such as
+// "Receiving objects:  45% (450/1000), 12.50 MiB | 2.10 MiB/s". Only the
+// download reports an amount, and only once it has lasted a moment.
+const PROGRESS = /\d+% \(\d+\/\d+\)/;
+const DOWNLOAD = /(\d+)% \(\d+\/\d+\), ([\d.]+ \w+) \|/g;
+
+// Run a git command that downloads, calling onProgress({ percent, size }) as
+// it goes. git redraws its progress with carriage returns on stderr, where
+// errors go too: drop those lines, so a failure shows only its own message.
+async function gitDownload(args, cwd, onProgress) {
+  const onOutput = chunk => {
+    const last = [...chunk.matchAll(DOWNLOAD)].at(-1);
+    if (last) onProgress?.({ percent: last[1], size: last[2] });
+  };
+  const { ok, out } = await run('git', args, { cwd, env: GIT_ENV, onOutput });
+  const lines = out.split(/[\r\n]+/).filter(line => !PROGRESS.test(line) && !/^Cloning into /.test(line));
+  return { ok, out: lines.join('\n').trim() };
+}
 
 // The clone in REPOS_DIR an entry points into, or null for anything else (a
 // plain directory, or a link you made yourself towards somewhere else).
@@ -210,7 +231,7 @@ function repoSlug(url) {
  * The clone is shallow: a plugin only needs its latest files, and a repo's
  * history can weigh far more than those.
  */
-export async function cloneRepo(url) {
+export async function cloneRepo(url, onProgress) {
   const slug = repoSlug(url);
   const key = repoKey(url);
   const candidates = [
@@ -228,7 +249,7 @@ export async function cloneRepo(url) {
   }
   if (!dir) return { error: `${candidates[1]} already holds a different repository` };
   mkdirSync(REPOS_DIR, { recursive: true });
-  const { ok, out } = await gitAsync(['clone', '--depth', '1', '--quiet', url, dir]);
+  const { ok, out } = await gitDownload(['clone', '--depth', '1', '--progress', url, dir], undefined, onProgress);
   if (!ok) {
     rmSync(dir, { recursive: true, force: true });
     return { error: out };
@@ -295,8 +316,8 @@ export function linkPlugin(path) {
 // our only commit. The new commit comes without its parents, so git can't
 // fast-forward to it: reset instead, with --keep, which stops rather than
 // overwrite a file changed by hand.
-async function updateShallow(repo, before, upstream) {
-  const fetched = await gitAsync(['fetch', '--depth', '1', '--no-tags', '--quiet'], repo);
+async function updateShallow(repo, before, upstream, onProgress) {
+  const fetched = await gitDownload(['fetch', '--depth', '1', '--no-tags', '--progress'], repo, onProgress);
   if (!fetched.ok) return fetched;
   const moved = git(['reset', '--keep', '--quiet', upstream], repo);
   // Leave HEAD and upstream equal, or the next update would see local commits.
@@ -310,7 +331,7 @@ async function updateShallow(repo, before, upstream) {
  * are pulled, which refuses to lose anything.
  * Resolves to { changed } or { error }.
  */
-export async function updatePlugin(plugin) {
+export async function updatePlugin(plugin, onProgress) {
   if (!plugin.repo) return { error: 'notManaged' };
   const before = git(['rev-parse', 'HEAD'], plugin.repo).out;
   const shallow = git(['rev-parse', '--is-shallow-repository'], plugin.repo).out === 'true';
@@ -318,8 +339,8 @@ export async function updatePlugin(plugin) {
   const untouched = upstream.ok && git(['rev-parse', upstream.out], plugin.repo).out === before;
   const { ok, out } =
     shallow && untouched
-      ? await updateShallow(plugin.repo, before, upstream.out)
-      : await gitAsync(['pull', '--ff-only', '--quiet'], plugin.repo);
+      ? await updateShallow(plugin.repo, before, upstream.out, onProgress)
+      : await gitDownload(['pull', '--ff-only', '--progress'], plugin.repo, onProgress);
   if (!ok) return { error: out };
   return { changed: git(['rev-parse', 'HEAD'], plugin.repo).out !== before };
 }
